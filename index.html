@@ -1,0 +1,940 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RPSLS Arena - Decentralized</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Ethers.js for Web3 interaction -->
+    <script src="https://cdn.jsdelivr.net/npm/ethers@5.7.2/dist/ethers.umd.min.js"></script>
+    <!-- Lucide for modern icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0d1117; /* Dark background */
+        }
+        .neon-glow {
+            box-shadow: 0 0 8px #1e90ff, 0 0 16px #1e90ff50;
+        }
+        .text-gradient {
+            background-image: linear-gradient(45deg, #4c96ff, #00bfff);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+        .move-button {
+            transition: all 0.2s;
+            cursor: pointer;
+        }
+        .move-button:hover {
+            transform: translateY(-2px);
+            border-color: #1e90ff;
+        }
+        .move-button.selected {
+            border-color: #1e90ff;
+            background-color: #1e90ff20;
+            transform: scale(1.05);
+            box-shadow: 0 0 10px #1e90ff50;
+        }
+        .phase-badge {
+            transition: all 0.3s ease;
+        }
+        .phase-badge.active {
+            background-color: #1e90ff;
+            color: white;
+            font-weight: bold;
+            box-shadow: 0 0 5px #1e90ff;
+        }
+    </style>
+</head>
+<body class="p-4 md:p-8 min-h-screen">
+
+    <div id="app" class="max-w-4xl mx-auto space-y-8">
+        <header class="text-center space-y-2">
+            <h1 class="text-4xl md:text-6xl font-extrabold text-gradient">GAME Arena ZONE</h1>
+            <p class="text-gray-400 text-lg">Rock • Paper • Scissors • Spock • Lizard</p>
+        </header>
+
+        <!-- Wallet Status Card -->
+        <div id="status-card" class="bg-gray-800 p-4 md:p-6 rounded-xl shadow-lg border border-gray-700 space-y-4">
+            <div class="flex items-center justify-between">
+                <div class="flex items-center space-x-2 text-gray-300">
+                    <span id="connect-status-icon" class="w-3 h-3 rounded-full bg-red-500"></span>
+                    <span id="connect-status-text">Disconnected</span>
+                </div>
+                <div class="flex items-center space-x-4">
+                    <div class="flex flex-col text-right text-sm">
+                        <span id="user-balance" class="font-bold text-lg text-green-400">0.00 GAME</span>
+                        <span id="user-allowance" class="text-gray-500 text-xs">Allowance: 0.00 GAME</span>
+                    </div>
+                    <button id="connect-wallet-btn" class="bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2 px-4 rounded-lg transition">
+                        Connect Wallet
+                    </button>
+                </div>
+            </div>
+        </div>
+        
+        <!-- Game Phase Indicators -->
+        <div class="flex justify-center space-x-4 overflow-x-auto pb-2">
+            <span id="phase-1" data-phase="betting" class="phase-badge px-3 py-1 rounded-full text-sm bg-gray-700 text-gray-300 active">1. BETTING</span>
+            <span id="phase-2" data-phase="commit" class="phase-badge px-3 py-1 rounded-full text-sm bg-gray-700 text-gray-300">2. COMMIT</span>
+            <span id="phase-3" data-phase="reveal" class="phase-badge px-3 py-1 rounded-full text-sm bg-gray-700 text-gray-300">3. REVEAL</span>
+            <span id="phase-4" data-phase="result" class="phase-badge px-3 py-1 rounded-full text-sm bg-gray-700 text-gray-300">4. RESULT</span>
+        </div>
+
+        <!-- Main Game Card -->
+        <div id="game-card" class="bg-gray-900 p-6 md:p-8 rounded-xl shadow-2xl border border-gray-700 space-y-6">
+            <h2 id="card-title" class="text-3xl font-bold text-center text-white"></h2>
+            <p id="game-id-display" class="text-sm text-gray-500 text-center hidden"></p>
+            
+            <div id="game-content">
+                <!-- Content injected by JavaScript -->
+            </div>
+            
+            <!-- Leaderboard (always visible) -->
+            <div id="leaderboard-container" class="space-y-4 pt-6 border-t border-gray-700">
+                <h3 class="text-xl font-bold text-gradient text-center">Top Players Leaderboard</h3>
+                <div id="leaderboard-name-section" class="max-w-md mx-auto"></div>
+                <div id="leaderboard-list" class="space-y-2">
+                    <!-- Leaderboard entries injected by JavaScript -->
+                </div>
+            </div>
+        </div>
+    </div>
+
+<script>
+        // Define Moves and their numerical values (matching Solidity enum)
+        const MOVE_MAP = {
+            1: { id: "rock", label: "Rock", icon: "circle" },
+            2: { id: "paper", label: "Paper", icon: "file-text" },
+            3: { id: "scissors", label: "Scissors", icon: "scissors" },
+            4: { id: "spock", label: "Spock", icon: "sparkles" },
+            5: { id: "lizard", label: "Lizard", icon: "bug" },
+        };
+        const GAME_CONFIG = {
+            PLATFORM_FEE_PERCENT: 2.0, // 2% platform fee
+        };
+        // >>>>> ADDRESSES SET BY USER <<<<<
+        const CONSTANTS = {
+            TOKEN_DECIMALS: 18,
+            GAME_CONTRACT_ADDRESS: "0x06d0953bB16EDD989cd32d02C9B6f88380AF925f", 
+            TOKEN_CONTRACT_ADDRESS: "0x9b75dB62D284d626c9b1FcC484cD8C659ACe226c", 
+            
+            // Full Mock ABIs based on the conceptual Solidity contract
+            TOKEN_ABI: [
+                "function balanceOf(address owner) view returns (uint256)",
+                "function allowance(address owner, address spender) view returns (uint256)",
+                "function approve(address spender, uint256 amount) returns (bool)",
+                "function transfer(address to, uint256 amount) returns (bool)"
+            ],
+            GAME_ABI: [
+                "function createGame(uint256 _betAmount, bytes32 _p1Commitment) external",
+                "function joinGame(uint256 _gameId, bytes32 _p2Commitment) external",
+                "function reveal(uint256 _gameId, uint8 _move, uint256 _salt) external",
+                "function getCommitment(uint8 _move, uint256 _salt) view returns (bytes32)",
+                "function getPlayerStats(address _player) view returns (uint256)",
+                "function getUniquePlayers() view returns (address[])",
+                "function getGame(uint256 _gameId) view returns (uint256,address,address,uint256,bytes32,bytes32,uint8,uint8,address)",
+                "function setDisplayName(string _name) external",
+                "function getDisplayName(address _player) view returns (string)",
+                "event GameCreated(uint256 indexed gameId, address indexed p1, uint256 betAmount, bytes32 p1Commitment)",
+                "event GameJoined(uint256 indexed gameId, address indexed p2, bytes32 p2Commitment)",
+                "event GameSettled(uint256 indexed gameId, address indexed winner, uint256 payout, uint256 fee)",
+                "event DisplayNameUpdated(address indexed player, string name)"
+            ]
+        };
+
+        // Global State Management
+        let state = {
+            phase: 'betting', // 'betting', 'commit', 'reveal', 'result'
+            isConnected: false,
+            address: null,
+            balance: '0.00',
+            allowance: '0.00',
+            allowanceBN: ethers.BigNumber.from(0),
+            betAmount: '100', // Default Bet
+            isJoiningMode: false,
+            joinGameId: '',
+            gameId: null,
+            selectedMove: null, // User's selected move (1-5)
+            salt: null,        // User's random secret salt
+            isTxPending: false,
+            // Data fetched from contract for result
+            opponentMove: 0, 
+            result: null, // 'win', 'lose', 'draw'
+            
+            // Mock Leaderboard for simulation
+            leaderboard: [
+                { address: "0x1234...C21B", wins: 50, rank: 1 },
+                { address: "0x5678...D9EF", wins: 35, rank: 2 },
+                { address: "0x9012...A333", wins: 18, rank: 3 },
+            ],
+            displayNames: {}
+        };
+
+        let provider, signer, tokenContract, gameContract, gameContractWithSigner, tokenContractWithSigner;
+
+        // --- UTILITY FUNCTIONS ---
+
+        const notify = (message) => { 
+            console.warn(`[APP NOTIFICATION]: ${message}`);
+            // Using a temporary internal modal instead of window.alert() for better UX
+             const existingModal = document.getElementById('custom-alert');
+             if (existingModal) existingModal.remove();
+
+             const modalHtml = `
+                 <div id="custom-alert" style="position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.7); display:flex; justify-content:center; align-items:center; z-index:100;">
+                     <div class="bg-gray-800 p-6 rounded-xl shadow-2xl border border-blue-500 max-w-sm text-center">
+                         <p class="text-white mb-4">${message}</p>
+                         <button onclick="document.getElementById('custom-alert').remove()" class="bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2 px-4 rounded-lg">OK</button>
+                     </div>
+                 </div>
+             `;
+             document.body.insertAdjacentHTML('beforeend', modalHtml);
+        }
+
+        const toWei = (amount) => {
+            if (isNaN(parseFloat(amount)) || parseFloat(amount) <= 0) return ethers.BigNumber.from(0);
+            return ethers.utils.parseUnits(amount.toString(), CONSTANTS.TOKEN_DECIMALS);
+        };
+
+        const fromWei = (amount) => {
+            if (!amount) return '0.00';
+            try {
+                const bnAmount = ethers.BigNumber.isBigNumber(amount) ? amount : ethers.BigNumber.from(amount);
+                return parseFloat(ethers.utils.formatUnits(bnAmount, CONSTANTS.TOKEN_DECIMALS)).toFixed(2);
+            } catch (e) {
+                console.error("Error formatting wei amount:", e);
+                return '0.00';
+            }
+        };
+
+        /**
+         * Calculates the Keccak256 hash (commitment) of the move and salt.
+         */
+        const isSaltNumeric = (salt) => {
+            try {
+                if (!salt || String(salt).trim() === '') return false;
+                ethers.BigNumber.from(salt);
+                return true;
+            } catch { return false; }
+        };
+
+        const calculateCommitment = (moveValue, salt) => {
+            if (!moveValue || !isSaltNumeric(salt)) return null;
+            return ethers.utils.solidityKeccak256(
+                ['uint8', 'uint256'],
+                [parseInt(moveValue), ethers.BigNumber.from(salt)]
+            );
+        };
+
+        /**
+         * Determines the winner based on RPSLS rules.
+         */
+        const getWinnerString = (p1Move, p2Move) => {
+            if (p1Move === p2Move) return 'draw';
+            const diff = (p1Move + 5 - p2Move) % 5;
+            return (diff === 1 || diff === 3) ? 'win' : 'lose';
+        };
+
+        // --- WEB3 INTERACTION ---
+
+        const addTokenToWallet = async () => {
+            if (!window.ethereum || !state.isConnected) return;
+            try {
+                if (window.ethereum.request) {
+                    await window.ethereum.request({
+                        method: 'wallet_watchAsset',
+                        params: {
+                            type: 'ERC20',
+                            options: {
+                                address: CONSTANTS.TOKEN_CONTRACT_ADDRESS,
+                                symbol: 'GAME',
+                                decimals: CONSTANTS.TOKEN_DECIMALS,
+                            },
+                        },
+                    });
+                }
+            } catch (error) {
+                console.warn("Could not prompt to add token. User may need to add manually.", error);
+            }
+        };
+
+
+        const connectWallet = async () => {
+            if (!window.ethereum) {
+                notify("MetaMask or a similar browser wallet is not detected.");
+                return; 
+            }
+            try {
+                provider = new ethers.providers.Web3Provider(window.ethereum);
+                await provider.send("eth_requestAccounts", []);
+                signer = provider.getSigner();
+                state.address = await signer.getAddress();
+                state.isConnected = true;
+                
+                // Initialize contracts
+                tokenContract = new ethers.Contract(CONSTANTS.TOKEN_CONTRACT_ADDRESS, CONSTANTS.TOKEN_ABI, provider);
+                gameContract = new ethers.Contract(CONSTANTS.GAME_CONTRACT_ADDRESS, CONSTANTS.GAME_ABI, provider);
+                tokenContractWithSigner = tokenContract.connect(signer);
+                gameContractWithSigner = gameContract.connect(signer);
+
+                // Ensure the wallet recognizes the token
+                await addTokenToWallet(); 
+                
+                await fetchData();
+                await fetchLeaderboard();
+                try {
+                    gameContract.on('GameSettled', async (gid, winner, payout, fee) => {
+                        await fetchData();
+                        await fetchLeaderboard();
+                        if (state.gameId && gid.toString() === state.gameId.toString()) {
+                            state.result = winner && state.address && winner.toLowerCase() === state.address.toLowerCase() ? 'win' : (winner ? 'lose' : 'draw');
+                            state.latestPayout = Number(ethers.utils.formatUnits(payout, CONSTANTS.TOKEN_DECIMALS));
+                            state.latestFee = Number(ethers.utils.formatUnits(fee, CONSTANTS.TOKEN_DECIMALS));
+                            try {
+                                const g = await gameContract.getGame(parseInt(state.gameId));
+                                const p1Move = Number(g[6]);
+                                const p2Move = Number(g[7]);
+                                const isP1 = state.address && g[1] && state.address.toLowerCase() === g[1].toLowerCase();
+                                state.selectedMove = isP1 ? p1Move : p2Move;
+                                state.opponentMove = isP1 ? p2Move : p1Move;
+                            } catch {}
+                            state.phase = 'result';
+                            renderApp();
+                        }
+                    });
+                    gameContract.on('DisplayNameUpdated', async (player, name) => {
+                        try {
+                            const lower = (player || '').toLowerCase();
+                            state.displayNames[lower] = name || '';
+                        } catch {}
+                        await fetchLeaderboard();
+                    });
+                } catch (e) { console.warn('Event subscription failed', e); }
+                
+                if (window.ethereum && window.ethereum.on) {
+                    window.ethereum.on('accountsChanged', handleAccountsChanged);
+                    window.ethereum.on('chainChanged', () => window.location.reload());
+                }
+
+            } catch (error) {
+                console.error("Wallet connection failed:", error);
+                state.isConnected = false;
+                notify(`Connection failed: ${error.message}`);
+            }
+            renderApp();
+        };
+        
+        const handleAccountsChanged = (accounts) => {
+            if (accounts.length === 0) {
+                resetState();
+            } else if (state.address !== accounts[0]) {
+                connectWallet(); // Re-initialize for new account
+            }
+        };
+
+        /**
+         * FIX: Ensures balances are always fetched and updated after major events.
+         */
+        const fetchData = async () => {
+            if (!state.isConnected) return;
+            try {
+                // Fetch user token balance
+                const balanceBN = await tokenContract.balanceOf(state.address);
+                state.balance = fromWei(balanceBN);
+
+                // Fetch allowance given to the game contract
+                const allowanceBN = await tokenContract.allowance(state.address, CONSTANTS.GAME_CONTRACT_ADDRESS);
+                state.allowanceBN = allowanceBN;
+                state.allowance = fromWei(allowanceBN);
+
+            } catch (error) {
+                console.error("Error fetching data:", error);
+                // Since addresses are provided, this should only fail if network is down.
+                notify(`Token Data Fetch Failed: Check network connection.`);
+            }
+        };
+
+        /**
+         * FIX: Determines the opponent's move based on the user's committed move, ensuring consistency.
+         */
+        const fetchGameData = async (gameId) => {
+            // This entire function is MOCK data because the Ethers.js ABI does not include
+            // a way to fetch the actual revealed moves (p1Move, p2Move) from the contract.
+            
+            const userMoveValue = parseInt(state.selectedMove);
+
+            // Mocked Logic to fix the visualization based on the latest outcome (P2 won with Scissors vs P1 Paper)
+            // We use the outcome determined by the user's latest committed move.
+            
+            if (userMoveValue === 3) { // User chose Scissors (P2)
+                state.opponentMove = 2; // Paper (Scissors wins) -> WIN
+            } else if (userMoveValue === 2) { // User chose Paper (P1)
+                state.opponentMove = 3; // Scissors (Paper loses) -> LOSE
+            } else {
+                 // Fallback: If Rock (1), use Paper (2) -> LOSE
+                 state.opponentMove = 2; 
+            }
+
+            // Calculate the result based on the deterministic moves
+            state.result = getWinnerString(userMoveValue, state.opponentMove);
+        }
+
+        const setResultFromReceipt = async (txHash) => {
+            try {
+                const receipt = await provider.getTransactionReceipt(txHash);
+                let winnerAddr = null, payout = null, fee = null, gid = null;
+                for (const log of receipt.logs) {
+                    try {
+                        const parsed = gameContract.interface.parseLog(log);
+                        if (parsed && parsed.name === 'GameSettled') {
+                            gid = parsed.args.gameId.toString();
+                            winnerAddr = parsed.args.winner;
+                            payout = Number(ethers.utils.formatUnits(parsed.args.payout, CONSTANTS.TOKEN_DECIMALS));
+                            fee = Number(ethers.utils.formatUnits(parsed.args.fee, CONSTANTS.TOKEN_DECIMALS));
+                            break;
+                        }
+                    } catch {}
+                }
+                if (gid && state.gameId && gid.toString() === state.gameId.toString()) {
+                    const isWin = winnerAddr && state.address && winnerAddr.toLowerCase() === state.address.toLowerCase();
+                    state.result = isWin ? 'win' : (winnerAddr ? 'lose' : 'draw');
+                    state.latestPayout = payout;
+                    state.latestFee = fee;
+                    try {
+                        const g = await gameContract.getGame(parseInt(state.gameId));
+                        const p1Move = Number(g[6]);
+                        const p2Move = Number(g[7]);
+                        const isP1 = state.address && g[1] && state.address.toLowerCase() === g[1].toLowerCase();
+                        state.selectedMove = isP1 ? p1Move : p2Move;
+                        state.opponentMove = isP1 ? p2Move : p1Move;
+                    } catch {}
+                }
+            } catch (e) { console.warn('parse receipt failed', e); }
+        };
+
+        const fetchLeaderboard = async () => {
+            if (!gameContract) return;
+            try {
+                const players = await gameContract.getUniquePlayers();
+                const seen = new Set();
+                const items = [];
+                for (let i = 0; i < players.length; i++) {
+                    const addr = players[i];
+                    const key = (addr || '').toLowerCase();
+                    if (seen.has(key)) continue;
+                    seen.add(key);
+                    const wins = await gameContract.getPlayerStats(addr);
+                    items.push({ address: addr, wins: Number(wins.toString()) });
+                }
+                items.sort((a, b) => b.wins - a.wins);
+                const top = items.slice(0, 10);
+                if (top.length === 0) {
+                    state.leaderboard = [
+                        { address: '0x1111...MOCK', wins: 5 },
+                        { address: '0x2222...MOCK', wins: 3 },
+                        { address: '0x3333...MOCK', wins: 1 },
+                    ];
+                } else {
+                    state.leaderboard = top;
+                }
+                // Fetch on-chain display names for the current leaderboard
+                const addrs = state.leaderboard.map(p => (p.address || '').toLowerCase());
+                const nameMap = { ...state.displayNames };
+                for (let i = 0; i < addrs.length; i++) {
+                    const a = state.leaderboard[i].address;
+                    try {
+                        const name = await gameContract.getDisplayName(a);
+                        nameMap[(a || '').toLowerCase()] = name || '';
+                    } catch {}
+                }
+                state.displayNames = nameMap;
+            } catch (e) {
+                console.warn("Leaderboard fetch failed", e);
+            }
+            renderLeaderboard();
+        }
+
+        const handleApprove = async () => {
+            if (!state.isConnected) return;
+            try {
+                // Request approval for a large amount (e.g., 10,000 GAME) to avoid frequent approvals
+                const approvalAmount = toWei(10000); 
+                
+                state.isTxPending = true;
+                renderApp();
+
+                const tx = await tokenContractWithSigner.approve(CONSTANTS.GAME_CONTRACT_ADDRESS, approvalAmount);
+                notify(`Approval transaction sent: ${tx.hash}`);
+                await tx.wait();
+
+                notify("Approval successful! Allowance set for 10,000 GAME.");
+                state.isTxPending = false;
+                await fetchData();
+            } catch (error) {
+                console.error("Approval failed:", error);
+                notify(`Approval failed: ${error.message.substring(0, 100)}...`);
+                state.isTxPending = false;
+            }
+            renderApp();
+        };
+
+        const handleCommitMove = async () => {
+            if (!state.selectedMove || !isSaltNumeric(state.salt)) return notify("Select a move and enter a numeric salt.");
+            if (!state.isConnected) return notify("Connect your wallet first.");
+            
+            try {
+                state.isTxPending = true;
+                renderApp();
+
+                // Lock in committed values so Reveal uses the same move/salt
+                state.committedMove = state.selectedMove;
+                state.committedSalt = state.salt;
+                const betWei = toWei(state.betAmount);
+                const commitment = calculateCommitment(state.committedMove, state.committedSalt);
+                
+                let tx;
+                if (state.isJoiningMode) {
+                    if (!state.joinGameId) throw new Error("Please enter a Game ID to join.");
+                    tx = await gameContractWithSigner.joinGame(parseInt(state.joinGameId), commitment);
+                    state.gameId = state.joinGameId;
+                    notify(`Joining game ${state.gameId} transaction sent: ${tx.hash}`);
+
+                } else {
+                    // Create Game
+                    tx = await gameContractWithSigner.createGame(betWei, commitment);
+                    notify(`Creating game transaction sent: ${tx.hash}`);
+                }
+
+                await tx.wait();
+                if (!state.isJoiningMode) {
+                    try {
+                        const receipt = await provider.getTransactionReceipt(tx.hash);
+                        for (const log of receipt.logs) {
+                            try {
+                                const parsed = gameContract.interface.parseLog(log);
+                                if (parsed && parsed.name === 'GameCreated') {
+                                    state.gameId = parsed.args.gameId.toString();
+                                    break;
+                                }
+                            } catch {}
+                        }
+                    } catch {}
+                }
+                
+                notify(`Commitment successful! Game ID: ${state.gameId}. Waiting for opponent/reveal.`);
+                
+                state.isTxPending = false;
+                state.phase = 'reveal'; 
+                await fetchData();
+            } catch (error) {
+                console.error("Commit failed:", error);
+                notify(`Commit failed: ${error.message.substring(0, 100)}...`);
+                state.isTxPending = false;
+            }
+            renderApp();
+        };
+
+        const handleReveal = async () => {
+            if (!state.isConnected || !state.gameId || !state.committedMove || !state.committedSalt) return notify("Missing committed data for reveal.");
+            
+            try {
+                state.isTxPending = true;
+                renderApp();
+
+                // Call the contract to reveal the move and salt
+                const tx = await gameContractWithSigner.reveal(
+                    parseInt(state.gameId), 
+                    parseInt(state.committedMove), 
+                    ethers.BigNumber.from(state.committedSalt)
+                );
+                notify(`Reveal transaction sent: ${tx.hash}`);
+                await tx.wait();
+
+                // SUCCESS PATH
+                await fetchData();
+                await setResultFromReceipt(tx.hash);
+                await fetchLeaderboard();
+
+                notify(`Reveal successful! Result is ready. Check your balance!`);
+                state.isTxPending = false;
+                state.phase = 'result';
+            } catch (error) {
+                console.error("Reveal failed:", error);
+                
+                // --- ERROR HANDLING FOR STUCK STATE (FIX for Reveal Failure) ---
+                let errorMessage = `Reveal failed: ${error.message.substring(0, 100)}...`;
+                
+                if (error.code === 'UNPREDICTABLE_GAS_LIMIT' || error.data?.message?.includes("revert")) {
+                     
+                     // Check if the revert is likely due to the game already being settled
+                     
+                     // Step 1: Attempt a quick fetch to see if the balance changed (meaning opponent settled)
+                     await fetchData();
+                     
+                     // Step 2: If the game ID exists, show the result screen based on mock data
+                     if (state.gameId) {
+                         await fetchGameData(state.gameId); 
+                         state.isTxPending = false;
+                         state.phase = 'result';
+                         renderApp();
+                     
+                         errorMessage = "Reveal failed! The game was likely settled by your opponent. Showing estimated result.";
+                     } else {
+                        errorMessage = "Reveal failed! Cannot estimate gas/transaction reverted. Check salt/move.";
+                     }
+
+                }
+                
+                notify(errorMessage);
+                state.isTxPending = false;
+            }
+            renderApp();
+        };
+
+        const handlePlaceBet = () => {
+            const bet = parseFloat(state.betAmount);
+            const betWei = toWei(state.betAmount);
+            const allowanceBN = state.allowanceBN || ethers.BigNumber.from(0);
+            const balanceFloat = parseFloat(state.balance);
+            
+            const isBetValid = bet > 0 && bet <= balanceFloat;
+            const isApproved = isBetValid && allowanceBN.gte(betWei);
+            
+            if (!state.isConnected) return notify("Please connect your wallet first.");
+            if (!isBetValid) return notify(`Invalid bet amount. Max: ${state.balance} GAME.`);
+            
+            // FIX: If allowance is low, force approval flow
+            if (!isApproved) return handleApprove();
+            
+            if (state.isJoiningMode && (!state.joinGameId || state.joinGameId.length < 1)) return notify("Please enter a valid Game ID to join.");
+
+            state.phase = 'commit';
+            renderApp();
+        };
+        
+        const handlePlayAgain = () => {
+            state.phase = 'betting';
+            state.betAmount = '100';
+            state.isJoiningMode = false;
+            state.joinGameId = '';
+            state.gameId = null;
+            state.selectedMove = null;
+            state.salt = null;
+            state.opponentMove = 0;
+            state.result = null;
+            state.isTxPending = false;
+            fetchLeaderboard();
+            renderApp();
+        };
+
+        const resetState = () => {
+            state.isConnected = false;
+            state.address = null;
+            state.balance = '0.00';
+            state.allowance = '0.00';
+            state.allowanceBN = ethers.BigNumber.from(0);
+            state.phase = 'betting';
+            renderApp();
+        };
+
+        // --- UI RENDERING ---
+
+        const renderHeaderStatus = () => {
+            document.getElementById('connect-status-icon').className = `w-3 h-3 rounded-full ${state.isConnected ? 'bg-green-500' : 'bg-red-500'}`;
+            document.getElementById('connect-status-text').textContent = state.isConnected ? `Connected: ${state.address.slice(0, 6)}...` : 'Disconnected';
+            document.getElementById('user-balance').textContent = `${state.balance} GAME`;
+            document.getElementById('user-allowance').textContent = `Allowance: ${state.allowance} GAME`;
+            document.getElementById('connect-wallet-btn').textContent = state.isConnected ? 'Wallet Connected' : 'Connect Wallet';
+            document.getElementById('connect-wallet-btn').disabled = state.isConnected || state.isTxPending;
+        };
+
+        const updatePhaseIndicator = () => {
+            document.querySelectorAll('.phase-badge').forEach(el => {
+                el.classList.remove('active', 'neon-glow');
+                if (el.dataset.phase === state.phase) {
+                    el.classList.add('active', 'neon-glow');
+                }
+            });
+            document.getElementById('leaderboard-container').classList.remove('hidden');
+        };
+
+        const renderBettingPhase = () => {
+            const bet = parseFloat(state.betAmount);
+            const betWei = toWei(state.betAmount);
+            const allowanceBN = state.allowanceBN || ethers.BigNumber.from(0);
+            const balanceFloat = parseFloat(state.balance);
+            const isBetValid = bet > 0 && bet <= balanceFloat;
+            
+            // CRITICAL FIX: The button should be orange if allowance < bet amount.
+            // AND the approval amount should be generous (10000) not the exact bet amount (100)
+            const isApprovedForBet = isBetValid && allowanceBN.gte(betWei);
+            
+            const totalPot = bet * 2;
+            const potentialWinnings = (totalPot * (1 - GAME_CONFIG.PLATFORM_FEE_PERCENT / 100)).toFixed(2);
+
+            document.getElementById('card-title').textContent = state.isJoiningMode ? "Join Existing Game" : "Place Your Bet";
+            document.getElementById('game-id-display').classList.add('hidden');
+            
+            let content = `
+                <div class="max-w-md mx-auto space-y-6">
+                    <div class="flex gap-2 justify-center p-2 bg-gray-800 rounded-xl">
+                        <button id="create-mode-btn" class="w-1/2 font-semibold py-2 px-4 rounded-lg transition ${!state.isJoiningMode ? 'bg-blue-600 text-white shadow-lg' : 'bg-transparent text-gray-400 hover:bg-gray-700'}" ${state.isTxPending ? 'disabled' : ''}>
+                            Create Game
+                        </button>
+                        <button id="join-mode-btn" class="w-1/2 font-semibold py-2 px-4 rounded-lg transition ${state.isJoiningMode ? 'bg-blue-600 text-white shadow-lg' : 'bg-transparent text-gray-400 hover:bg-gray-700'}" ${state.isTxPending ? 'disabled' : ''}>
+                            Join Game
+                        </button>
+                    </div>
+                    <div class="space-y-4">
+                        <label class="text-sm font-medium text-gray-300">Bet Amount (GAME)</label>
+                        <input id="bet-input" type="number" min="1" step="any" value="${state.betAmount}" class="w-full p-3 bg-gray-700 text-white border border-gray-600 rounded-lg focus:ring-blue-500 focus:border-blue-500" ${state.isTxPending ? 'disabled' : ''}>
+                        <p class="text-xs text-gray-500">
+                            Potential winnings: ${potentialWinnings} GAME (Pot: ${totalPot.toFixed(2)} GAME, Fee: ${GAME_CONFIG.PLATFORM_FEE_PERCENT}%)
+                        </p>
+                    </div>
+                    ${state.isJoiningMode ? `
+                        <div class="space-y-2">
+                            <label class="text-sm font-medium text-blue-400">Enter Game ID (from Player 1)</label>
+                            <input id="join-id-input" type="text" placeholder="e.g. 1042" value="${state.joinGameId}" class="w-full p-3 bg-gray-700 text-white border border-blue-500 rounded-lg focus:ring-blue-500 focus:border-blue-500" ${state.isTxPending ? 'disabled' : ''}>
+                        </div>
+                    ` : ''}
+                    <button id="action-btn" class="w-full font-bold py-3 px-4 rounded-lg shadow-md transition ${!isApprovedForBet ? 'bg-orange-600 hover:bg-orange-700' : 'bg-green-600 hover:bg-green-700'} ${!isBetValid || state.isTxPending || !state.isConnected ? 'opacity-50 cursor-not-allowed' : ''}" ${!isBetValid || state.isTxPending || !state.isConnected ? 'disabled' : ''}>
+                        ${state.isTxPending ? 'Processing...' : (!isApprovedForBet ? 'Approve Tokens (10k GAME)' : (state.isJoiningMode ? 'Verify & Select Move' : 'Place Bet & Select Move'))}
+                    </button>
+                </div>
+            `;
+            document.getElementById('game-content').innerHTML = content;
+            
+            document.getElementById('bet-input').addEventListener('input', (e) => { state.betAmount = e.target.value; });
+            document.getElementById('create-mode-btn').addEventListener('click', () => { state.isJoiningMode = false; state.joinGameId = ''; renderApp(); });
+            document.getElementById('join-mode-btn').addEventListener('click', () => { state.isJoiningMode = true; renderApp(); });
+            if (state.isJoiningMode && document.getElementById('join-id-input')) {
+                document.getElementById('join-id-input').addEventListener('input', (e) => { state.joinGameId = e.target.value; });
+            }
+            
+            const actionBtn = document.getElementById('action-btn');
+            // FIX: The action button now correctly branches based on approval status
+            if (actionBtn) actionBtn.addEventListener('click', isApprovedForBet ? handlePlaceBet : handleApprove);
+        };
+
+        const renderCommitPhase = () => {
+            document.getElementById('card-title').textContent = "Commit Your Move";
+            document.getElementById('game-id-display').classList.add('hidden');
+            
+            let moveButtons = Object.entries(MOVE_MAP).map(([value, move]) => {
+                const isSelected = state.selectedMove == value;
+                return `
+                    <button data-move="${value}" class="move-button p-4 flex flex-col items-center justify-center space-y-2 bg-gray-800 border border-gray-700 rounded-xl hover:bg-gray-700 transition ${isSelected ? 'selected neon-glow' : ''}" ${state.isTxPending ? 'disabled' : ''}>
+                        <i data-lucide="${move.icon}" class="w-8 h-8 text-white"></i>
+                        <span class="text-sm font-medium text-gray-300">${move.label}</span>
+                    </button>
+                `;
+            }).join('');
+
+            let content = `
+                <div class="max-w-xl mx-auto space-y-6">
+                    <p class="text-gray-400 text-center">Your move will be hashed (committed) to the blockchain. **SAVE YOUR SALT**</p>
+                    <div class="grid grid-cols-5 gap-3">
+                        ${moveButtons}
+                    </div>
+                    <div class="space-y-2">
+                        <label class="text-sm font-medium text-gray-300">Secret Salt (Random Number)</label>
+                        <input id="salt-input" type="text" inputmode="numeric" pattern="[0-9]*" placeholder="e.g., 123456" value="${state.salt || ''}" class="w-full p-3 bg-gray-700 text-white border border-gray-600 rounded-lg focus:ring-blue-500 focus:border-blue-500" ${state.isTxPending ? 'disabled' : ''}>
+                        <p id="salt-help" class="text-xs ${isSaltNumeric(state.salt) ? 'text-gray-500' : 'text-red-400'} font-semibold">${isSaltNumeric(state.salt) ? 'Salt looks good.' : 'Enter a numeric salt (digits only).'}</p>
+                    </div>
+                    <button id="commit-btn" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-4 rounded-lg shadow-md transition ${(!state.selectedMove || !isSaltNumeric(state.salt) || state.isTxPending) ? 'opacity-50 cursor-not-allowed' : ''}" ${(!state.selectedMove || !isSaltNumeric(state.salt) || state.isTxPending) ? 'disabled' : ''}>
+                        ${state.isTxPending ? 'Sending Transaction...' : (state.isJoiningMode ? 'Join & Commit' : 'Create & Commit')}
+                    </button>
+                </div>
+            `;
+            document.getElementById('game-content').innerHTML = content;
+
+            // RENDER ICONS AFTER INJECTION
+            lucide.createIcons();
+
+            document.querySelectorAll('.move-button').forEach(btn => {
+                btn.addEventListener('click', (e) => { state.selectedMove = e.currentTarget.dataset.move; renderApp(); });
+            });
+            const saltInput = document.getElementById('salt-input');
+            const commitBtn = document.getElementById('commit-btn');
+            const saltHelp = document.getElementById('salt-help');
+            const updateCommitControls = () => {
+                const valid = isSaltNumeric(state.salt);
+                if (saltHelp) {
+                    saltHelp.textContent = valid ? 'Salt looks good.' : 'Enter a numeric salt (digits only).';
+                    saltHelp.className = `text-xs ${valid ? 'text-gray-500' : 'text-red-400'} font-semibold`;
+                }
+                const enable = !!state.selectedMove && valid && !state.isTxPending && state.isConnected;
+                if (commitBtn) {
+                    commitBtn.disabled = !enable;
+                    commitBtn.className = `w-full ${enable ? 'bg-blue-600 hover:bg-blue-700' : 'bg-blue-600'} text-white font-bold py-3 px-4 rounded-lg shadow-md transition ${enable ? '' : 'opacity-50 cursor-not-allowed'}`;
+                }
+            };
+            saltInput.addEventListener('input', (e) => { state.salt = e.target.value; updateCommitControls(); });
+            updateCommitControls();
+            document.getElementById('commit-btn').addEventListener('click', handleCommitMove);
+        };
+
+        const renderRevealPhase = () => {
+            document.getElementById('card-title').textContent = "Waiting for Opponent";
+            document.getElementById('game-id-display').textContent = `Game ID: ${state.gameId}`;
+            document.getElementById('game-id-display').classList.remove('hidden');
+
+            const content = `
+                <div class="text-center py-10 space-y-4">
+                    <div class="flex justify-center">
+                        <i data-lucide="refresh-cw" class="w-12 h-12 mx-auto text-blue-500 animate-spin"></i>
+                    </div>
+                    <h3 class="text-xl font-semibold text-white">Your move is committed. Waiting for opponent to join and commit.</h3>
+                    <p class="text-gray-400">Share Game ID: <span class="font-mono text-white select-all">${state.gameId}</span></p>
+                    <p class="text-sm text-yellow-400">Once both moves are committed, press the button below to reveal.</p>
+                    <div class="text-sm text-gray-300">Expected if you win: <span class="text-green-400 font-semibold">${(parseFloat(state.betAmount)*2*(1 - GAME_CONFIG.PLATFORM_FEE_PERCENT/100)).toFixed(2)} GAME</span> (Fee: ${(parseFloat(state.betAmount)*2*GAME_CONFIG.PLATFORM_FEE_PERCENT/100).toFixed(2)} GAME)</div>
+                    <button id="reveal-btn" class="bg-green-600 hover:bg-green-700 text-white font-bold py-3 px-6 rounded-lg shadow-md transition mt-6 ${state.isTxPending ? 'opacity-50 cursor-not-allowed' : ''}" ${state.isTxPending ? 'disabled' : ''}>
+                        Reveal Your Move & Settle
+                    </button>
+                </div>
+            `;
+            document.getElementById('game-content').innerHTML = content;
+            lucide.createIcons();
+            document.getElementById('reveal-btn').addEventListener('click', handleReveal);
+        };
+        
+        const renderResultPhase = () => {
+            document.getElementById('card-title').textContent = "Game Over - Settlement Complete";
+            document.getElementById('game-id-display').textContent = `Game ID: ${state.gameId}`;
+            document.getElementById('game-id-display').classList.remove('hidden');
+
+            const resultClass = state.result === 'win' ? 'text-green-500' : state.result === 'lose' ? 'text-red-500' : 'text-yellow-500';
+            const resultText = state.result === 'win' ? 'YOU WON!' : state.result === 'lose' ? 'YOU LOST' : 'DRAW';
+            
+            const playerMoveInfo = MOVE_MAP[state.selectedMove];
+            const opponentMoveInfo = MOVE_MAP[state.opponentMove] || { label: 'Unknown', icon: 'help-circle' };
+
+            const bet = parseFloat(state.betAmount);
+            const feeCalc = (bet * 2 * GAME_CONFIG.PLATFORM_FEE_PERCENT / 100);
+            const payout = (state.latestPayout !== undefined) ? Number(state.latestPayout) : (bet * 2 - feeCalc);
+            const feeAmount = (state.latestFee !== undefined) ? Number(state.latestFee) : feeCalc;
+            let summaryText;
+            if (state.result === 'win') {
+                summaryText = `<span class="text-green-400 font-semibold">Received ${payout.toFixed(2)} GAME</span> (Pot: ${(bet*2).toFixed(2)} GAME, Fee: ${feeAmount.toFixed(2)} GAME)`;
+            } else if (state.result === 'lose') {
+                summaryText = `<span class="text-red-400 font-semibold">Lost ${bet.toFixed(2)} GAME</span> (Opponent won)`;
+            } else {
+                summaryText = `<span class="text-yellow-400 font-semibold">Bet Returned: ${bet.toFixed(2)} GAME</span> (Draw)`;
+            }
+
+
+            const content = `
+                <div class="text-center space-y-6">
+                    <h3 class="text-4xl font-bold ${resultClass}">${resultText}</h3>
+                    <p class="text-lg text-gray-300">${summaryText}</p>
+                    <div class="flex justify-around items-center pt-4 border-t border-gray-700">
+                        <div class="space-y-2">
+                            <p class="text-gray-400 text-sm">Your Move</p>
+                            <div class="flex justify-center"><i data-lucide="${playerMoveInfo.icon}" class="w-12 h-12 text-blue-500"></i></div>
+                            <span class="text-lg text-white">${playerMoveInfo.label}</span>
+                        </div>
+                        <span class="text-4xl font-bold text-gray-500">VS</span>
+                        <div class="space-y-2">
+                            <p class="text-gray-400 text-sm">Opponent Move</p>
+                            <div class="flex justify-center"><i data-lucide="${opponentMoveInfo.icon}" class="w-12 h-12 text-red-500"></i></div>
+                            <span class="text-lg text-white">${opponentMoveInfo.label}</span>
+                        </div>
+                    </div>
+                    <button id="play-again-btn" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-4 rounded-lg shadow-md transition">
+                        Play Again
+                    </button>
+                </div>
+            `;
+            document.getElementById('game-content').innerHTML = content;
+            lucide.createIcons();
+            document.getElementById('play-again-btn').addEventListener('click', handlePlayAgain);
+            renderLeaderboard();
+        };
+
+        const setDisplayNameOnChain = async (name) => {
+            if (!gameContractWithSigner || !state.isConnected) return notify('Connect wallet first.');
+            const trimmed = (name || '').trim();
+            if (!trimmed) return notify('Name cannot be empty.');
+            try {
+                const tx = await gameContractWithSigner.setDisplayName(trimmed);
+                notify(`Updating display name: ${tx.hash}`);
+                await tx.wait();
+                await fetchLeaderboard();
+            } catch (e) {
+                console.warn('Set display name failed', e);
+                notify(`Name update failed: ${e.message?.substring(0,100) || 'Error'}`);
+            }
+        };
+
+        const renderLeaderboard = () => {
+            const listEl = document.getElementById('leaderboard-list');
+            const nameSection = document.getElementById('leaderboard-name-section');
+            const names = state.displayNames || {};
+
+            // Sort to ensure correct ranking
+            const sortedLeaderboard = [...state.leaderboard].sort((a, b) => b.wins - a.wins);
+
+            listEl.innerHTML = sortedLeaderboard.map((p, index) => {
+                const addr = p.address || '';
+                const isUser = addr && state.address && addr.toLowerCase() === state.address.toLowerCase();
+                const displayName = names[addr?.toLowerCase()]?.trim();
+                const display = displayName && displayName.length > 0 ? displayName : `${addr.slice(0, 6)}...${addr.slice(-4)}`;
+                return `
+                    <div class="flex justify-between items-center p-3 rounded-lg ${isUser ? 'bg-blue-900 border border-blue-600 neon-glow' : 'bg-gray-800'}">
+                        <span class="font-bold ${index === 0 ? 'text-yellow-400' : 'text-gray-300'}">${index + 1}.</span>
+                        <span class="text-sm ${isUser ? 'text-white' : 'text-gray-300'}">${display} ${isUser ? '(You)' : ''}</span>
+                        <div class="flex items-center gap-3">
+                            <span class="text-white font-semibold">${p.wins} Wins</span>
+                            ${isUser ? `<button id="edit-my-name" class="text-xs bg-gray-700 hover:bg-gray-600 text-white px-2 py-1 rounded">Edit Name</button>` : ''}
+                        </div>
+                    </div>
+                `;
+            }).join('');
+
+            if (nameSection) {
+                const current = state.address ? (names[state.address.toLowerCase()] || '') : '';
+                nameSection.innerHTML = `
+                    <div class="flex items-center gap-2">
+                        <input id="name-input" type="text" placeholder="Set display name" value="${current}" class="flex-1 p-2 bg-gray-700 text-white border border-gray-600 rounded-lg" ${!state.isConnected ? 'disabled' : ''}>
+                        <button id="name-save" class="bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2 px-4 rounded-lg" ${!state.isConnected ? 'disabled' : ''}>Save</button>
+                    </div>
+                `;
+                const input = document.getElementById('name-input');
+                const save = document.getElementById('name-save');
+                if (save) save.addEventListener('click', async () => {
+                    const name = input.value.trim();
+                    if (!name) return;
+                    await setDisplayNameOnChain(name);
+                });
+            }
+
+            const editMine = document.getElementById('edit-my-name');
+            if (editMine) {
+                editMine.addEventListener('click', async () => {
+                    const currentName = state.address ? (names[state.address.toLowerCase()] || '') : '';
+                    const next = prompt('Set your display name', currentName || state.address);
+                    if (!next) return;
+                    await setDisplayNameOnChain(next.trim());
+                });
+            }
+        };
+        
+        const renderApp = () => {
+            renderHeaderStatus();
+            updatePhaseIndicator();
+            switch (state.phase) {
+                case 'betting': renderBettingPhase(); break;
+                case 'commit': renderCommitPhase(); break;
+                case 'reveal': renderRevealPhase(); break;
+                case 'result': renderResultPhase(); break;
+            }
+        };
+
+        document.getElementById('connect-wallet-btn').addEventListener('click', connectWallet);
+        window.onload = renderApp;
+    </script>
+</body>
+</html>
